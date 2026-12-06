@@ -1,0 +1,31 @@
+{% extends "layout.html" %}
+
+{% block title %}
+    Dashcam Routes
+{% endblock %}
+
+{% block main %}
+    <br>
+    <h1>Dashcam Routes</h1>
+    <br>
+    <div class="row">
+        {% for r in routes %}
+        <div class="col-xs-6 col-sm-4 col-md-3">
+            <div class="card mb-4 shadow-sm" style="background-color: #212529; color: white;">
+                <img src="/thumbnail/{{ r.route }}" class="card-img-top" alt="no preview" loading="lazy">
+                <div class="card-body">
+                    <p class="card-text mb-0 route-time" {% if r.start is not none %}data-start="{{ r.start }}"{% endif %}>{{ r.start_text }}</p>
+                    <p class="card-text"><small class="text-secondary">{{ r.route }}</small></p>
+                    <div class="d-flex justify-content-between align-items-center">
+                        <div class="btn-group">
+                            <a href="/footage/{{ r.route }}" class="btn btn-sm btn-outline-secondary">View Footage</a>
+                            <a href="/rlog/full/{{ r.route }}" class="btn btn-sm btn-outline-secondary">rlog</a>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+    {% include "route_time.html" %}
+{% endblock %}
