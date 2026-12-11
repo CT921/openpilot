@@ -11,6 +11,17 @@
         "https://huggingface.co/buckets/sunnypilot/sunnypilot-lfs/resolve/sha256/546ae4ccc03b1ef7cf08c971eb78a8ae46976d79078e5296e49a466736ed3773"
       ],
       "description": "sunnypilot's in-house model: comma's cheddar vision with a policy trained by sunnypilot (red lights, steering lag, slowing for curves). Development model. This project uses software from Haibin Wen and SUNNYPILOT LLC and is licensed under a custom license requiring permission for use."
+    },
+    {
+      "id": "chronos-1.1-2026-12-02",
+      "name": "Chronos 1.1 (December 02, 2026)",
+      "generation": 1,
+      "sha256": "cb378ef6182cc184bce539bd3868f4e4cf537e90d7520b3be58919e6cf4f3de1",
+      "size": 89835686,
+      "urls": [
+        "https://huggingface.co/buckets/sunnypilot/sunnypilot-lfs/resolve/sha256/cb378ef6182cc184bce539bd3868f4e4cf537e90d7520b3be58919e6cf4f3de1"
+      ],
+      "description": "sunnypilot's in-house model, an update of Chronos (December 02, 2026) for the same modeld. Development model. This project uses software from Haibin Wen and SUNNYPILOT LLC and is licensed under a custom license requiring permission for use."
     }
   ]
 }
