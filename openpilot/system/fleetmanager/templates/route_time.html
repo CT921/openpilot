@@ -1,0 +1,12 @@
+<script>
+// route start times arrive as epoch seconds; show them in the viewer's local time zone
+(function () {
+  function pad(n) { return String(n).padStart(2, "0"); }
+  document.querySelectorAll(".route-time[data-start]").forEach(function (el) {
+    var d = new Date(parseFloat(el.dataset.start) * 1000);
+    if (isNaN(d)) return;
+    el.textContent = d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + " " +
+                     pad(d.getHours()) + ":" + pad(d.getMinutes());
+  });
+})();
+</script>
