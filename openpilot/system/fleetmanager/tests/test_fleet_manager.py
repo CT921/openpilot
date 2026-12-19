@@ -1,0 +1,371 @@
+"""TOP: the fleet manager runs on the Flask in third_party/flask, nothing installed on the device"""
+import importlib
+import importlib.metadata
+import io
+import os
+import time
+import threading
+import re
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+from openpilot.common.basedir import BASEDIR
+from openpilot.system.fleetmanager import fleet_manager as fm
+
+FLASK_DIR = os.path.join(BASEDIR, "third_party", "flask")
+PACKAGES = ("flask", "werkzeug", "jinja2", "markupsafe", "itsdangerous", "click", "blinker")
+
+
+class TestFleetManager(unittest.TestCase):
+  def setUp(self):
+    self.client = fm.app.test_client()
+
+  def test_bundled_flask(self):
+    assert fm.FLASK_DIR == FLASK_DIR
+    for name in PACKAGES:
+      path = (sys.modules.get(name) or importlib.import_module(name)).__file__
+      assert path is not None and os.path.realpath(path).startswith(os.path.realpath(FLASK_DIR) + os.sep), (name, path)
+
+  def test_readme_lists_each_package_with_its_license_and_metadata(self):
+    readme = open(os.path.join(FLASK_DIR, "README.md")).read()
+    listed = dict(re.findall(r"^\| (\w+) \| ([\d.]+) \|", readme, re.MULTILINE))
+    assert sorted(listed) == sorted(PACKAGES)
+    for name, version in listed.items():
+      assert os.path.isfile(os.path.join(FLASK_DIR, name, "__init__.py")), name
+      assert os.path.isfile(os.path.join(FLASK_DIR, "LICENSES", f"{name}.txt")), name
+      # werkzeug reads its version for every response's Server header: without the metadata, no page is served
+      dist = importlib.metadata.distribution(name)
+      assert dist.version == version, (name, dist.version)
+      assert os.path.realpath(str(dist.locate_file(""))) == os.path.realpath(FLASK_DIR), name
+
+  def test_server_starts(self):
+    # what app.run() makes on the device; it reads werkzeug's version when it starts
+    serving = importlib.import_module("werkzeug.serving")  # from third_party/flask, which ty doesn't see
+    server = serving.make_server("127.0.0.1", 0, fm.app)
+    try:
+      assert server._server_version == "Werkzeug/3.1.9", server._server_version  # every response's Server header
+    finally:
+      server.server_close()
+
+  def test_pages(self):
+    for page in ("/", "/about"):
+      response = self.client.get(page)
+      assert response.status_code == 200, page
+      assert b"<html" in response.data.lower(), page
+
+  def test_error_logs(self):
+    with tempfile.TemporaryDirectory() as d:
+      with mock.patch.object(fm.fleet, "ERROR_LOGS_PATH", d + os.sep):
+        assert b"no error logs found" in self.client.get("/error_logs").data
+        with open(os.path.join(d, "error.log"), "w") as f:
+          f.write("Traceback <b>x</b>")
+        assert b"error.log" in self.client.get("/error_logs").data
+        response = self.client.get("/error_logs/error.log")
+        assert response.status_code == 200 and b"Traceback" in response.data
+
+
+  def test_error_log_only_from_the_list(self):
+    with tempfile.TemporaryDirectory() as d:
+      with mock.patch.object(fm.fleet, "ERROR_LOGS_PATH", os.path.join(d, "crashes", "")):
+        os.makedirs(os.path.join(d, "crashes"))
+        with open(os.path.join(d, "secret"), "w") as f:
+          f.write("secret")
+        for name in ("secret", "..", "nope.log"):
+          response = self.client.get(f"/error_logs/{name}")
+          assert response.status_code == 404 and b"secret" not in response.data, name
+
+  def test_url_isnt_html_on_the_pages(self):
+    # TOP (F-24): what comes from the URL went into the pages as it was (|safe, autoescape false)
+    payload = "<img src=x onerror=1>"
+    route = (payload + "x" * 20)[:20]
+    with mock.patch.object(fm.fleet, "segments_in_route", create=True, return_value=["00000001--0123456789--0"]), \
+         mock.patch.object(fm.fleet, "rlog_path", create=True, return_value="/x"), \
+         mock.patch.object(fm.fleet, "route_start_time", create=True, return_value=None), \
+         mock.patch.object(fm.fleet, "route_time_utc", create=True, return_value="unknown time"), \
+         mock.patch.object(fm.fleet, "rlogs_in_route", create=True, return_value=[]):
+      for url in (f"/footage/{route}?0,qcamera</script><script>alert(1)//", f"/footage/{route}?</script>,x",
+                  f"/footage/{route}?1", f"/rlog/full/{route}"):
+        response = self.client.get(url)
+        assert response.status_code == 200, url
+        assert b"<img src=x" not in response.data and b"<script>alert" not in response.data, url
+        assert b"&lt;img src=x" in response.data, url
+      page = self.client.get(f"/footage/{route}?0,fcamera").data.decode()
+      assert 'var query_type = "fcamera";' in page and 'var q_segment = 0;' in page
+      assert 'var segments = ["00000001--0123456789--0"];' in page
+      assert '?0,fcamera">00000001--0123456789--0</a> - <a href="/rlog/00000001--0123456789--0">rlog</a>' in page
+      # an unknown camera, a segment that isn't a number (or is one int() can't take): the first segment's qcamera
+      for query in ("x;y,\"camera", "%C2%B2,qcamera", "9" * 5000 + ",qcamera"):
+        response = self.client.get(f"/footage/{route}?{query}")
+        page = response.data.decode()
+        assert response.status_code == 200 and 'var q_segment = 0;' in page, query[:20]
+        assert 'var query_type = "qcamera";' in page, query[:20]
+      assert self.client.get(f"/footage/full/x<b>/{route}").status_code == 404
+
+  def test_ffmpeg_jobs_limited(self):
+    # TOP (F-25): every video request started an ffmpeg and read a segment into memory, however many came in
+    started = []
+
+    class FakeProcess:
+      def __init__(self, *a, **kw):
+        started.append(self)
+        self.stdout = io.BytesIO(b"mp4" * 10)
+        self.killed = self.waited = False
+
+      def kill(self):
+        self.killed = True
+
+      def wait(self):
+        self.waited = True
+
+    def free_jobs():
+      taken = 0
+      while fm._ffmpeg_sem.acquire(blocking=False):
+        taken += 1
+      for _ in range(taken):
+        fm._ffmpeg_sem.release()
+      return taken
+
+    with mock.patch.object(fm, "FFMPEG_WAIT", 0.01), \
+         mock.patch.object(fm.fleet, "segments_in_route", create=True, return_value=["00000001--0123456789--0"]), \
+         mock.patch.object(fm.fleet, "is_valid_segment", create=True, return_value=True), \
+         mock.patch.object(fm.os.path, "isfile", return_value=True), \
+         mock.patch.object(fm.fleet, "ffmpeg_mp4_concat_wrap_process_builder", create=True, side_effect=FakeProcess), \
+         mock.patch.object(fm.fleet, "ffmpeg_mp4_wrap_process_builder", create=True, side_effect=FakeProcess):
+      full, one = "/footage/full/fcamera/0123456789abcdefghij", "/footage/fcamera/00000001--0123456789--0"
+      assert free_jobs() == fm.FFMPEG_JOBS
+      for url in (full, one):
+        response = self.client.get(url)
+        assert response.status_code == 200 and response.data == b"mp4" * 10, url
+        response.close()  # what the server does once the response is sent
+        assert started[-1].killed and started[-1].waited, url
+        assert free_jobs() == fm.FFMPEG_JOBS, url  # its turn given back
+      # all taken: busy, no ffmpeg started
+      for _ in range(fm.FFMPEG_JOBS):
+        fm._ffmpeg_sem.acquire()
+      try:
+        n = len(started)
+        for url in (full, one):
+          assert self.client.get(url).status_code == 503, url
+        assert len(started) == n
+      finally:
+        for _ in range(fm.FFMPEG_JOBS):
+          fm._ffmpeg_sem.release()
+      # streamed, not read into memory first (one segment was)
+      for view, args in ((fm.full, ("fcamera", "0123456789abcdefghij")), (fm.fcamera, ("fcamera", "00000001--0123456789--0"))):
+        with fm.app.test_request_context():
+          response = view(*args)
+        try:
+          assert response.is_streamed, view.__name__
+        finally:
+          response.close()
+        assert free_jobs() == fm.FFMPEG_JOBS, view.__name__
+      # a download closed before it was read (the browser went away) gives its turn back, its ffmpeg killed
+      for url in (full, one):
+        response = self.client.get(url, buffered=False)
+        assert free_jobs() == fm.FFMPEG_JOBS - 1, url
+        response.close()
+        assert free_jobs() == fm.FFMPEG_JOBS, url
+      assert all(p.killed and p.waited for p in started)
+
+  def test_ffmpeg_waiting_limited(self):
+    # each request waiting for a turn holds a server thread for up to FFMPEG_WAIT: past FFMPEG_QUEUE, busy at once
+    results: list[bool] = []
+
+    def waiter():
+      got = fm.take_ffmpeg_turn()
+      results.append(got)
+      if got:
+        fm._ffmpeg_sem.release()  # its video done
+
+    for _ in range(fm.FFMPEG_JOBS):  # both turns taken
+      fm._ffmpeg_sem.acquire()
+    held = fm.FFMPEG_JOBS
+    try:
+      with mock.patch.object(fm, "FFMPEG_WAIT", 5.):
+        waiters = [threading.Thread(target=waiter) for _ in range(fm.FFMPEG_QUEUE)]
+        for t in waiters:
+          t.start()
+        deadline = time.monotonic() + 2.
+        while fm._ffmpeg_waiting < fm.FFMPEG_QUEUE and time.monotonic() < deadline:
+          time.sleep(0.01)
+        assert fm._ffmpeg_waiting == fm.FFMPEG_QUEUE
+        t0 = time.monotonic()
+        assert not fm.take_ffmpeg_turn()  # told busy at once, not after FFMPEG_WAIT
+        assert time.monotonic() - t0 < 1.
+        while held:  # the turns come free: every waiter gets one in turn
+          fm._ffmpeg_sem.release()
+          held -= 1
+        for t in waiters:
+          t.join(10)
+      assert results == [True] * fm.FFMPEG_QUEUE and fm._ffmpeg_waiting == 0
+    finally:
+      for _ in range(held):
+        fm._ffmpeg_sem.release()
+
+  def test_never_the_debugger(self):
+    # TOP (F-45): app.run() turns the debugger on from FLASK_DEBUG when debug isn't given; it runs code sent to it
+    with mock.patch.dict(os.environ, {"FLASK_DEBUG": "1"}), mock.patch.object(fm.app, "run") as run, \
+         mock.patch.object(fm, "set_core_affinity"):
+      fm.main()
+    assert run.call_args.kwargs.get("debug") is False
+
+  def test_request_deadline(self):
+    # TOP (F-25): a request sent bit by bit, or never, held a server thread for good
+    from openpilot.top.system.request_deadline import RequestDeadline
+    with mock.patch.object(fm.app, "run") as run, mock.patch.object(fm, "set_core_affinity"):
+      fm.main()
+    handler = run.call_args.kwargs.get("request_handler")
+    assert handler is fm.FleetRequestHandler and issubclass(handler, RequestDeadline)
+    # TOP (B-58): and a limit on an answer's write: without one, a paused video (or a download nobody reads) held its
+    # thread and its ffmpeg turn for good. And at most MAX_CONNECTIONS at once
+    from openpilot.top.system.connection_limit import ConnectionLimit
+    assert handler.timeout == fm.SOCKET_TIMEOUT and issubclass(handler, ConnectionLimit)
+    taken = 0
+    while handler.connection_slots.acquire(blocking=False):
+      taken += 1
+    for _ in range(taken):
+      handler.connection_slots.release()
+    assert taken == fm.MAX_CONNECTIONS
+
+  def test_internal_error_without_the_traceback(self):
+    with mock.patch.object(fm.fleet, "list_file", side_effect=RuntimeError("secret in the traceback")):
+      response = self.client.get("/error_logs")
+    assert response.status_code == 500
+    assert b"secret" not in response.data and b"Traceback" not in response.data
+
+  def test_only_by_address_or_name(self):
+    # TOP (F-27): a web page's own name pointed at the device (DNS rebinding), or a request from another site
+    assert self.client.get("/about", headers={"Host": "evil.example:8082"}).status_code == 403
+    assert self.client.get("/about", headers={"Host": "192.168.1.213:8082", "Origin": "http://evil.example"}).status_code == 403
+    assert self.client.get("/about", headers={"Host": "192.168.1.213:8082"}).status_code == 200
+    assert self.client.get("/about", headers={"Host": "192.168.1.213:8082", "Origin": "http://192.168.1.213:8082"}).status_code == 200
+
+
+if __name__ == "__main__":
+  unittest.main()
+
+  def test_rlog_downloads_limited(self):
+    # TOP (B-58): each held a server thread and its files for as long as the client took, as many as came
+    with tempfile.TemporaryDirectory() as tmp:
+      fn = os.path.join(tmp, "rlog.zst")
+      with open(fn, "wb") as f:
+        f.write(b"x" * 1000)
+      with mock.patch.object(fm.fleet, "rlog_path", return_value=fn), mock.patch.object(fm.fleet, "dongle_prefix", return_value=""):
+        url = "/rlog/00000001--0123456789--0"
+        taken = [fm._rlog_turns.take() for _ in range(fm.RLOG_JOBS)]
+        try:
+          assert self.client.get(url).status_code == 503
+        finally:
+          for turn in taken:
+            assert turn is not None
+            turn.release()
+        response = self.client.get(url)
+        assert response.status_code == 200 and response.data == b"x" * 1000
+        response.close()  # read to the end, then closed: its turn given back once
+        response = self.client.get(url, buffered=False)  # closed before it was read
+        response.close()
+        taken = [fm._rlog_turns.take() for _ in range(fm.RLOG_JOBS)]
+        assert fm._rlog_turns.take() is None
+        for turn in taken:
+          assert turn is not None
+          turn.release()
+
+  def test_thumbnail_busy(self):
+    # TOP (B-58): thumbnails waiting for a turn are limited: past it, 503 and the page asks again
+    with mock.patch.object(fm.fleet, "route_thumbnail", side_effect=fm.fleet.ThumbnailBusy("r")):
+      response = self.client.get("/thumbnail/0123456789abcdefghij")
+    assert response.status_code == 503 and response.headers["Retry-After"] == "2"
+
+
+class TestFleetHelpers(unittest.TestCase):
+  """TOP (B-58): thumbnails' waiting limited, and the routes' start times scanned outside the lock, once at a time"""
+  def setUp(self):
+    self.tmp = tempfile.TemporaryDirectory()
+    self.addCleanup(self.tmp.cleanup)
+    self.root = self.tmp.name
+    for target, attr, value in ((fm.fleet.Paths, "log_root", lambda: self.root),
+                                (fm.fleet, "ROUTE_TIMES_PATH", os.path.join(self.root, "cache", "route_times.json")),
+                                (fm.fleet, "_route_times", None)):
+      patcher = mock.patch.object(target, attr, value)
+      patcher.start()
+      self.addCleanup(patcher.stop)
+    fm.fleet._active_route_times.clear()
+    self.addCleanup(fm.fleet._active_route_times.clear)
+
+  def _segment(self, route, n, recording=False):
+    d = os.path.join(self.root, f"{route}--{n}")
+    os.makedirs(d, exist_ok=True)
+    with open(os.path.join(d, "qcamera.ts"), "wb") as f:
+      f.write(b"x")
+    if recording:
+      open(os.path.join(d, "rlog.lock"), "w").close()
+    return f"{route}--{n}"
+
+  def test_thumbnail_waiting_limited(self):
+    seg = self._segment("00000001--0123456789", 0)
+    turns = fm.fleet.Turns(1, wait=0.2, queue=1)
+
+    def make(cmd, **kw):
+      with open(cmd[-1], "wb") as f:
+        f.write(b"jpg")
+
+    with mock.patch.object(fm.fleet, "_thumbnail_turns", turns), mock.patch.object(fm.fleet.subprocess, "run", side_effect=make), \
+         mock.patch.object(fm.fleet, "segments_in_route", return_value=[seg]):
+      held = turns.take()  # one being made
+      assert held is not None
+      t0 = time.monotonic()
+      with self.assertRaises(fm.fleet.ThumbnailBusy):  # waited its THUMBNAIL_WAIT, not for good
+        fm.fleet.route_thumbnail("00000001--0123456789")
+      assert 0.15 < time.monotonic() - t0 < 2.
+      waiter = threading.Thread(target=lambda: self.assertRaises(fm.fleet.ThumbnailBusy, fm.fleet.route_thumbnail, "00000001--0123456789"))
+      waiter.start()
+      deadline = time.monotonic() + 2.
+      while turns.waiting < 1 and time.monotonic() < deadline:
+        time.sleep(0.01)
+      t0 = time.monotonic()
+      with self.assertRaises(fm.fleet.ThumbnailBusy):  # the queue full: at once
+        fm.fleet.route_thumbnail("00000001--0123456789")
+      assert time.monotonic() - t0 < 0.1
+      waiter.join()
+      held.release()
+      assert fm.fleet.route_thumbnail("00000001--0123456789").endswith("preview.jpg")
+      assert turns.take() is not None  # given back
+
+  def test_routes_scanned_once_at_a_time(self):
+    # the scan (reading logs) held _route_times_lock, every /footage behind it: one during a scan gets what's known
+    finished = [self._segment("00000001--aaaaaaaaaa", i) for i in range(2)]
+    index = {"00000001--aaaaaaaaaa": finished}
+    with mock.patch.object(fm.fleet, "route_index", return_value=index), \
+         mock.patch.object(fm.fleet, "route_start_time", return_value=1700000000.) as scan:
+      with fm.fleet._route_scan_lock:  # another request scanning
+        t0 = time.monotonic()
+        assert fm.fleet.routes_by_time() == [("00000001--aaaaaaaaaa", None)]
+        assert time.monotonic() - t0 < 0.5 and scan.call_count == 0
+      assert fm.fleet.routes_by_time() == [("00000001--aaaaaaaaaa", 1700000000.)]
+      assert fm.fleet.routes_by_time() == [("00000001--aaaaaaaaaa", 1700000000.)]
+      assert scan.call_count == 1  # finished: kept
+      assert fm.fleet._route_times_lock.acquire(blocking=False)  # not held during the scan, nor after
+      fm.fleet._route_times_lock.release()
+
+  def test_route_being_recorded_scanned_per_segment(self):
+    # it was scanned on every /footage while driving
+    route = "00000002--bbbbbbbbbb"
+    segments = [self._segment(route, 0, recording=True)]
+    index = {route: segments}
+    with mock.patch.object(fm.fleet, "route_index", return_value=index), \
+         mock.patch.object(fm.fleet, "route_start_time", return_value=None) as scan:
+      for _ in range(3):
+        fm.fleet.routes_by_time()
+      assert scan.call_count == 1
+      os.remove(os.path.join(self.root, segments[0], "rlog.lock"))
+      segments.append(self._segment(route, 1, recording=True))  # a new segment: scanned again (the clock may be valid now)
+      for _ in range(3):
+        fm.fleet.routes_by_time()
+      assert scan.call_count == 2
+      os.remove(os.path.join(self.root, segments[1], "rlog.lock"))  # finished: scanned once more and kept
+      for _ in range(3):
+        fm.fleet.routes_by_time()
+      assert scan.call_count == 3 and fm.fleet._route_times == {route: [1, None]}
+
