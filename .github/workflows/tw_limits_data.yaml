@@ -21,21 +21,34 @@ jobs:
         with:
           ref: tw-limits
           path: data
+      # 這個分支發佈到公開專案時也會觸發，那裡沒有檔案要處理
+      - name: files to read
+        id: files
+        run: |
+          if [ "$GITHUB_EVENT_NAME" != push ] || [ -n "$(find data/manual -type f ! -name README.md)" ]; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "- manual/ 裡沒有新檔案，不用處理。" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
       - uses: actions/checkout@v7
+        if: steps.files.outputs.found
         with:
           ref: map  # what reads the files: top/mapd/tw_limits
           path: code
           submodules: true
       - uses: actions/setup-python@v6
+        if: steps.files.outputs.found
         with:
           python-version: "3.12"
       - run: pip install numpy==2.5.3 requests==2.34.2 certifi==2026.7.22 pycapnp zstandard
+        if: steps.files.outputs.found
       - name: update
+        if: steps.files.outputs.found
         run: python data/update_data.py
         env:
           PYTHONPATH: ${{ github.workspace }}/code:${{ github.workspace }}/code/opendbc_repo
       - name: commit
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.files.outputs.found }}
         working-directory: data
         run: |
           git add -A tw_limits.json.gz README.md manual
