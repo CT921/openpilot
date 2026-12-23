@@ -3,13 +3,11 @@
 省道's speed limits (公路局) for TOP's devices, kept on this branch: 公路局's site doesn't always give programs its files.
 Run by .github/workflows/tw_limits_data.yaml with TOP's map branch on PYTHONPATH (its top/mapd/tw_limits reads the files).
 
-The two files come from manual/ (put there by hand, whatever their names; told by their columns), what isn't there from
-公路局's site: asked once, never around its refusal. tw_limits.json.gz is written only if both were read and are whole.
+The two files come from manual/ (put there by hand, whatever their names; told by the signs in them), what isn't there
+from 公路局's site: asked once, never around its refusal, and not while the data is FRESH_DAYS old or less. tw_limits.json.gz is written only if both were read and are whole.
 Exit code: 1 if a file in manual/ can't be used, or if the data is older than STALE_DAYS.
 """
-import csv
 import datetime
-import io
 import os
 import pathlib
 import re
@@ -29,18 +27,18 @@ README = HERE / "README.md"
 KEEP = {"README.md"}  # in manual/, not data
 KEYS = ("signs", "posts")
 NAMES = {"signs": "省道速限圖資", "posts": "省道里程坐標"}
-STALE_DAYS = 75  # 公路局's are monthly
+KINDS = {"限5": "signs", "指45": "posts"}  # 性質: a speed limit sign, a kilometre post. The files have the same columns
+FRESH_DAYS = 25  # 公路局's are monthly
+STALE_DAYS = 75
 
 
 def which(raw: bytes) -> str | None:
-  """signs or posts, by the columns; None if it's neither"""
+  """signs or posts, by its first rows; None if it's neither"""
   try:
-    columns = {c.strip() for c in next(csv.reader(io.StringIO(build.decode(raw))), [])}
-  except (build.BuildError, csv.Error):
+    rows = build.read_csv(raw, ("公路編號", "起點樁號", "性質"))
+  except Exception:  # not a CSV at all, or another
     return None
-  if not {"公路編號", "起點樁號", "坐標-N-WGS84", "坐標-E-WGS84"} <= columns:
-    return None
-  return "signs" if "牌面內容" in columns else "posts"
+  return next((KINDS[row["性質"]] for row in rows[:100] if row.get("性質") in KINDS), None)
 
 
 def manual_files() -> tuple[dict[str, pathlib.Path], list[str]]:
@@ -68,12 +66,29 @@ def table(data: dict, how: str) -> None:
   README.write_text(re.sub(r"(?s)(<!-- data -->\n).*?(\n<!-- /data -->)", lambda m: m[1] + lines + m[2], text), encoding="utf-8")
 
 
+def days(group: dict, today: datetime.date) -> int:
+  return (today - datetime.date.fromisoformat(group["date"])).days
+
+
+def report(says: list[str], wrong: list[str], old: int) -> int:
+  text = "\n".join(f"- {line}" for line in (*says, *wrong))
+  print(text)
+  if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
+    with open(summary, "a", encoding="utf-8") as f:
+      f.write(text + "\n")
+  return 1 if wrong or old > STALE_DAYS else 0
+
+
 def main() -> int:
   today = datetime.datetime.now(zoneinfo.ZoneInfo("Asia/Taipei")).date()
   mine, wrong = manual_files()
   current = max((d["provincial"] for d in (read_data(str(DATA)), read_data(SHIPPED_PATH)) if d is not None and d["provincial"].get("date")),
-                key=lambda g: g["date"], default={"count": 0})
+                key=lambda g: g["date"])  # there always is TOP's
   says, failed = [], ""
+  old = days(current, today)
+  if not mine and old <= FRESH_DAYS:
+    says.append(f"資料是 {current['date']} 的，還新，這次不向公路局要。")
+    return report(says, wrong, old)
   try:
     with requests.Session() as session:
       files = [mine[key].read_bytes() if key in mine else download(session, SOURCES[key]) for key in KEYS]
@@ -100,15 +115,10 @@ def main() -> int:
       path.unlink()
   if failed:
     says.append(failed)
-  old = (today - datetime.date.fromisoformat(current["date"])).days if current.get("date") else STALE_DAYS + 1
+  old = days(current, today)
   if old > STALE_DAYS:
-    says.append(f"資料已經 {old} 天沒更新。" if current.get("date") else "還沒有資料。")
-  report = "\n".join(f"- {line}" for line in (*says, *wrong))
-  print(report)
-  if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
-    with open(summary, "a", encoding="utf-8") as f:
-      f.write(report + "\n")
-  return 1 if wrong or old > STALE_DAYS else 0
+    says.append(f"資料已經 {old} 天沒更新。")
+  return report(says, wrong, old)
 
 
 if __name__ == "__main__":
