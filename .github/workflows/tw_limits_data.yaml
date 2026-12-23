@@ -1,0 +1,47 @@
+# 省道速限資料：下載（或讀 manual/ 裡手動放的檔案）、檢查，結果提交回這個分支。說明見 README.md
+name: tw limits data
+on:
+  push:
+    branches: [tw-limits]
+    paths: ["manual/**", update_data.py, .github/workflows/tw_limits_data.yaml]
+  workflow_call:  # every week, by the default branch's workflow: GitHub runs schedules only from there
+
+permissions:
+  contents: write
+
+concurrency:
+  group: tw-limits-data
+
+jobs:
+  update:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: tw-limits
+          path: data
+      - uses: actions/checkout@v7
+        with:
+          ref: map  # what reads the files: top/mapd/tw_limits
+          path: code
+          submodules: true
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install numpy==2.5.3 requests==2.34.2 certifi==2026.7.22 pycapnp zstandard
+      - name: update
+        run: python data/update_data.py
+        env:
+          PYTHONPATH: ${{ github.workspace }}/code:${{ github.workspace }}/code/opendbc_repo
+      - name: commit
+        if: ${{ !cancelled() }}
+        working-directory: data
+        run: |
+          git add -A tw_limits.json.gz README.md manual
+          git diff --cached --quiet && { echo "nothing new"; exit 0; }
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "省道速限資料 $(TZ=Asia/Taipei date +%F)"
+          git pull --rebase
+          git push
