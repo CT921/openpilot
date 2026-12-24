@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TOP Navigation</title>
+<style>
+  :root { color-scheme: dark; --bg: #0b1116; --card: #151d24; --line: #26313b; --text: #e8eef2; --muted: #93a1ad; --accent: #48eb84; --warn: #ff8a65; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.45 -apple-system, "Noto Sans TC", "PingFang TC", sans-serif; }
+  main { max-width: 640px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 22px; margin: 4px 0 16px; }
+  h2 { font-size: 16px; color: var(--muted); margin: 0 0 10px; font-weight: 600; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px; margin-bottom: 14px; }
+  .row { display: flex; gap: 8px; align-items: center; }
+  .grow { flex: 1; min-width: 0; }
+  input[type=text], input[type=password], input[type=search] { width: 100%; padding: 12px; border-radius: 10px; border: 1px solid var(--line); background: #0e151b; color: var(--text); font-size: 16px; }
+  button { padding: 11px 14px; border-radius: 10px; border: 0; background: #24303a; color: var(--text); font-size: 15px; white-space: nowrap; }
+  button.primary { background: var(--accent); color: #062611; font-weight: 700; }
+  button.small { padding: 7px 10px; font-size: 14px; }
+  .muted { color: var(--muted); font-size: 14px; }
+  .error { color: var(--warn); font-size: 14px; margin-top: 8px; min-height: 1em; }
+  .error.ok { color: var(--accent); }
+  .home { display: inline-block; color: var(--muted); font-size: 14px; text-decoration: none; margin-bottom: 6px; }
+  ul { list-style: none; margin: 0; padding: 0; }
+  li { padding: 10px 0; border-top: 1px solid var(--line); }
+  li:first-child { border-top: 0; }
+  .name { font-weight: 600; overflow-wrap: anywhere; }
+  .addr { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+  .dest { font-size: 18px; font-weight: 700; color: var(--accent); overflow-wrap: anywhere; }
+  .switch { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .switch input { width: 48px; height: 28px; }
+  code { background: #0e151b; padding: 1px 5px; border-radius: 5px; font-size: 13px; overflow-wrap: anywhere; }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<main>
+  <a id="home" class="home hidden" data-t="home"></a>
+  <h1 data-t="title"></h1>
+
+  <section id="pair" class="hidden">
+    <h2 data-t="pairTitle"></h2>
+    <p class="muted" data-t="pairHelp"></p>
+    <form class="row" id="pairForm"><input id="pairCode" class="grow" type="text" inputmode="numeric" maxlength="6" autocomplete="off"><button class="primary" data-t="save"></button></form>
+    <div class="error" id="pairError"></div>
+  </section>
+
+  <div id="app" class="hidden">
+    <section>
+      <div class="switch"><span data-t="enabled"></span><input type="checkbox" id="enabled"></div>
+      <p class="muted" data-t="enabledHelp"></p>
+    </section>
+
+    <section>
+      <h2 data-t="destination"></h2>
+      <div id="destNone" class="muted" data-t="noDestination"></div>
+      <div id="destSet" class="row hidden"><div class="grow dest" id="destName"></div><button class="small" id="destClear" data-t="clear"></button></div>
+    </section>
+
+    <section>
+      <h2 data-t="search"></h2>
+      <form id="searchForm" class="row"><input id="query" class="grow" type="search" autocomplete="off"><button class="primary" data-t="find"></button></form>
+      <div class="error" id="searchError"></div>
+      <ul id="results"></ul>
+    </section>
+
+    <section>
+      <h2 data-t="favorites"></h2>
+      <ul id="favorites"></ul>
+      <div id="favoritesNone" class="muted" data-t="none"></div>
+    </section>
+
+    <section>
+      <h2 data-t="recent"></h2>
+      <ul id="recent"></ul>
+      <div id="recentNone" class="muted" data-t="none"></div>
+    </section>
+
+    <section>
+      <h2 data-t="mapboxTitle"></h2>
+      <p class="muted" data-t="mapboxHelp"></p>
+      <p class="muted"><span data-t="tokenNow"></span> <code id="tokenNow"></code></p>
+      <form id="tokenForm" class="row"><input id="token" class="grow" type="password" autocomplete="off" placeholder="pk.…"><button class="primary" data-t="save"></button></form>
+      <div class="row" style="margin-top:8px"><button class="small" id="tokenClear" data-t="removeToken"></button></div>
+      <div class="error" id="tokenError"></div>
+    </section>
+
+    <section>
+      <h2 data-t="offlineTitle"></h2>
+      <p class="muted" id="offlineNow"></p>
+      <p class="muted" id="offlineHelp" data-t="offlineHelp"></p>
+      <p class="muted" id="offlinePath"><code>/data/navigation/offline.pmtiles</code></p>
+    </section>
+  </div>
+</main>
+<script>
+"use strict";
+const STRINGS = {
+  en: {
+    title: "Navigation", home: "← Fleet Manager", tokenSaved: "Token saved.", tokenRemoved: "Token removed.", pairTitle: "Pairing code", pairHelp: "The device's 6-digit pairing code: comma 3/3X, Settings > OSM, under Navigation (or under \"Enable opview\" in TOP); comma four, Settings > maps > pairing code.",
+    save: "Save", enabled: "Navigation on the device", enabledHelp: "Turn-by-turn directions and a route map on the driving screen. Display only: openpilot doesn't steer or brake by it.",
+    destination: "Destination", noDestination: "No destination", clear: "Clear", search: "Find a place",
+    queryHint: "Address, place, Google Maps link or coordinates", find: "Find", go: "Go", star: "★", unstar: "☆",
+    favorites: "Favorites", recent: "Recent", none: "None yet", mapboxTitle: "Mapbox token (without comma prime)",
+    mapboxHelp: "comma's maps and routes need comma prime. Without it, a free Mapbox account's default public token (pk.…, mapbox.com → Tokens) routes, maps and searches by name.",
+    tokenNow: "Token in use:", noToken: "none", removeToken: "Remove token", offlineTitle: "Offline map",
+    offlineHelp: "Optional: a Protomaps basemap extract of your area (pmtiles extract, max zoom 15) copied to this path is used before mapd's maps (more road types), without any network.",
+    offlinePresent: "On the device ({size}).", offlineMapd: "Using mapd's offline maps (the country picked in the OSM settings), without any network.",
+    offlineMissing: "None: pick a country in the OSM settings (mapd), or copy a Protomaps file to the path below.", set: "Destination set: {name}", noResults: "Nothing found",
+    errors: {
+      bad_coordinates: "Not a place on the map.", query_required: "Type something to search for.",
+      link_away: "Only Google Maps and Apple Maps links.", link_failed: "Couldn't open the link (no internet on the device?).",
+      link_no_map: "The link doesn't lead to a map.", link_no_place: "No place in the link.",
+      needs_token: "Searching by name needs a Mapbox token below. A Google Maps link or coordinates work without one.",
+      token_refused: "Mapbox refused the token.", search_failed: "The search didn't work (no internet on the device?).",
+      token_format: "That isn't a Mapbox public token (pk.…).", token_invalid: "Mapbox says the token isn't valid.",
+      favorites_full: "Favorites are full.", bad_value: "Not a valid value.", unpaired: "Wrong pairing code.", too_many_attempts: "Too many wrong pairing codes. Try again in 10 minutes.", network: "The device didn't answer."
+    }
+  },
+  zht: {
+    title: "導航", home: "← 回 Fleet Manager", tokenSaved: "金鑰已儲存。", tokenRemoved: "金鑰已移除。", pairTitle: "配對碼", pairHelp: "裝置的 6 位數配對碼：comma 3/3X 在「設定 > 導航地圖」的「導航」說明下方（或 TOP 設定「啟用 opview」下方）；comma four 在「設定 > maps > pairing code」。",
+    save: "儲存", enabled: "在裝置上導航", enabledHelp: "在行駛畫面顯示轉彎指示和路線地圖。只做顯示，openpilot 不會依導航轉向或煞車。",
+    destination: "目的地", noDestination: "還沒有目的地", clear: "取消", search: "找地點",
+    queryHint: "地址、地點、Google Maps 連結或座標", find: "搜尋", go: "導航", star: "★", unstar: "☆",
+    favorites: "最愛", recent: "最近", none: "還沒有", mapboxTitle: "Mapbox 金鑰（沒有 comma prime 時）",
+    mapboxHelp: "comma 的地圖和路線需要 comma prime。沒有的話，填入免費 Mapbox 帳號的預設公開金鑰（pk. 開頭，mapbox.com → Tokens），就能算路線、顯示地圖、用名稱搜尋。",
+    tokenNow: "使用中的金鑰：", noToken: "無", removeToken: "移除金鑰", offlineTitle: "離線地圖",
+    offlineHelp: "可選：把你所在地區的 Protomaps 地圖檔（用 pmtiles extract 切出，最大縮放 15）放到這個位置，會比 mapd 的地圖優先使用（道路分類較完整），完全不用連網。",
+    offlinePresent: "裝置上已有（{size}）。", offlineMapd: "使用 mapd 的離線地圖（設定「導航地圖」選的國家），完全不用連網。",
+    offlineMissing: "沒有：可以在設定「導航地圖」選國家下載（mapd），或把 Protomaps 地圖檔放到下面的位置。", set: "已設定目的地：{name}", noResults: "找不到",
+    errors: {
+      bad_coordinates: "不是地圖上的位置。", query_required: "請輸入要找的地點。",
+      link_away: "只接受 Google Maps 和 Apple Maps 的連結。", link_failed: "打不開連結（裝置沒有網路？）。",
+      link_no_map: "這個連結沒有指向地圖。", link_no_place: "連結裡沒有地點。",
+      needs_token: "用名稱搜尋需要在下方填入 Mapbox 金鑰。貼 Google Maps 連結或座標則不需要。",
+      token_refused: "Mapbox 拒絕了這個金鑰。", search_failed: "搜尋失敗（裝置沒有網路？）。",
+      token_format: "這不是 Mapbox 公開金鑰（pk. 開頭）。", token_invalid: "Mapbox 說這個金鑰無效。",
+      favorites_full: "最愛已滿。", bad_value: "數值不正確。", unpaired: "配對碼不對。", too_many_attempts: "配對碼猜錯太多次，請 10 分鐘後再試。", network: "裝置沒有回應。"
+    }
+  },
+  zhs: {
+    title: "导航", home: "← 返回 Fleet Manager", tokenSaved: "密钥已保存。", tokenRemoved: "密钥已移除。", pairTitle: "配对码", pairHelp: "设备的 6 位数配对码：comma 3/3X 在“设置 > 导航地图”的“导航”说明下方（或 TOP 设置“启用 opview”下方）；comma four 在“设置 > maps > pairing code”。",
+    save: "保存", enabled: "在设备上导航", enabledHelp: "在行驶画面显示转弯指示和路线地图。只做显示，openpilot 不会依导航转向或刹车。",
+    destination: "目的地", noDestination: "还没有目的地", clear: "取消", search: "找地点",
+    queryHint: "地址、地点、Google Maps 链接或坐标", find: "搜索", go: "导航", star: "★", unstar: "☆",
+    favorites: "收藏", recent: "最近", none: "还没有", mapboxTitle: "Mapbox 密钥（没有 comma prime 时）",
+    mapboxHelp: "comma 的地图和路线需要 comma prime。没有的话，填入免费 Mapbox 账号的默认公开密钥（pk. 开头，mapbox.com → Tokens），就能算路线、显示地图、用名称搜索。",
+    tokenNow: "使用中的密钥：", noToken: "无", removeToken: "移除密钥", offlineTitle: "离线地图",
+    offlineHelp: "可选：把你所在地区的 Protomaps 地图文件（用 pmtiles extract 切出，最大缩放 15）放到这个位置，会比 mapd 的地图优先使用（道路分类较完整），完全不用联网。",
+    offlinePresent: "设备上已有（{size}）。", offlineMapd: "使用 mapd 的离线地图（设置“导航地图”选的国家），完全不用联网。",
+    offlineMissing: "没有：可以在设置“导航地图”选国家下载（mapd），或把 Protomaps 地图文件放到下面的位置。", set: "已设置目的地：{name}", noResults: "找不到",
+    errors: {
+      bad_coordinates: "不是地图上的位置。", query_required: "请输入要找的地点。",
+      link_away: "只接受 Google Maps 和 Apple Maps 的链接。", link_failed: "打不开链接（设备没有网络？）。",
+      link_no_map: "这个链接没有指向地图。", link_no_place: "链接里没有地点。",
+      needs_token: "用名称搜索需要在下方填入 Mapbox 密钥。贴 Google Maps 链接或坐标则不需要。",
+      token_refused: "Mapbox 拒绝了这个密钥。", search_failed: "搜索失败（设备没有网络？）。",
+      token_format: "这不是 Mapbox 公开密钥（pk. 开头）。", token_invalid: "Mapbox 说这个密钥无效。",
+      favorites_full: "收藏已满。", bad_value: "数值不正确。", unpaired: "配对码不对。", too_many_attempts: "配对码猜错太多次，请 10 分钟后再试。", network: "设备没有响应。"
+    }
+  }
+};
+const LANG = (() => {
+  const l = (navigator.language || "en").toLowerCase();
+  if (l.startsWith("zh")) return /(tw|hk|mo|hant)/.test(l) ? "zht" : "zhs";
+  return "en";
+})();
+const SEARCH_LANGUAGE = {zht: "zh-Hant", zhs: "zh-Hans", en: "en"}[LANG];
+const S = STRINGS[LANG];
+const $ = (id) => document.getElementById(id);
+
+function store(key, value) {
+  try { localStorage.setItem(key, value); } catch (e) { /* private browsing */ }
+}
+function stored(key) {
+  try { return localStorage.getItem(key) || ""; } catch (e) { return ""; }
+}
+let pairingCode = new URLSearchParams(location.search).get("token") || stored("opviewToken");
+if (pairingCode) store("opviewToken", pairingCode);
+
+function say(box, text, ok = false) {
+  box.textContent = text;
+  box.classList.toggle("ok", ok);
+}
+
+function errorText(err) {
+  return (err && err.code && S.errors[err.code]) || (err && err.error) || S.errors.network;
+}
+
+async function api(path, body) {
+  let response;
+  try {
+    response = await fetch(path, {
+      method: body === undefined ? "GET" : "POST",
+      headers: Object.assign({"X-Opview-Token": pairingCode}, body === undefined ? {} : {"Content-Type": "application/json"}),
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch (e) {
+    throw {code: "network"};
+  }
+  let data = {};
+  try { data = await response.json(); } catch (e) { /* not JSON */ }
+  if (response.status === 401) {
+    showPairing(pairingCode ? S.errors.unpaired : "");  // a code it was given isn't the device's
+    throw {code: "unpaired"};
+  }
+  if (response.status === 429) showPairing(errorText(data));
+  if (!response.ok) throw data;
+  return data;
+}
+
+function showPairing(message) {
+  $("app").classList.add("hidden");
+  $("pair").classList.remove("hidden");
+  $("pairError").textContent = message || "";
+}
+
+function placeItem(p, actions) {
+  const li = document.createElement("li");
+  const row = document.createElement("div");
+  row.className = "row";
+  const text = document.createElement("div");
+  text.className = "grow";
+  const name = document.createElement("div");
+  name.className = "name";
+  name.textContent = p.name;
+  text.appendChild(name);
+  if (p.address && p.address !== p.name) {
+    const addr = document.createElement("div");
+    addr.className = "addr";
+    addr.textContent = p.address;
+    text.appendChild(addr);
+  }
+  row.appendChild(text);
+  for (const [label, handler, primary] of actions) {
+    const b = document.createElement("button");
+    b.className = "small" + (primary ? " primary" : "");
+    b.textContent = label;
+    b.addEventListener("click", handler);
+    row.appendChild(b);
+  }
+  li.appendChild(row);
+  return li;
+}
+
+let state = null;
+const isFavorite = (p) => state && state.favorites.some((f) => f.latitude === p.latitude && f.longitude === p.longitude);
+
+function actionsFor(p, errorBox) {
+  return [
+    [S.go, () => go(p, errorBox), true],
+    [isFavorite(p) ? S.star : S.unstar, () => toggleFavorite(p, errorBox), false],
+  ];
+}
+
+function renderList(id, places) {
+  const list = $(id);
+  list.textContent = "";
+  for (const p of places) list.appendChild(placeItem(p, actionsFor(p, $("searchError"))));
+  $(id + "None").classList.toggle("hidden", places.length > 0);
+}
+
+function formatSize(bytes) {
+  return bytes >= 1e9 ? (bytes / 1e9).toFixed(1) + " GB" : Math.round(bytes / 1e6) + " MB";
+}
+
+function render() {
+  $("enabled").checked = !!state.enabled;
+  const dest = state.destination;
+  $("destNone").classList.toggle("hidden", !!dest);
+  $("destSet").classList.toggle("hidden", !dest);
+  $("destName").textContent = dest ? (dest.name || dest.latitude.toFixed(5) + ", " + dest.longitude.toFixed(5)) : "";
+  renderList("favorites", state.favorites);
+  renderList("recent", state.recent);
+  $("tokenNow").textContent = state.token || S.noToken;
+  const offline = state.offline_map || {};
+  $("offlineNow").textContent = offline.present ? S.offlinePresent.replace("{size}", formatSize(offline.size))
+    : offline.mapd ? S.offlineMapd : S.offlineMissing;
+  for (const id of ["offlineHelp", "offlinePath"]) $(id).classList.toggle("hidden", Boolean(offline.mapd && !offline.present));
+}
+
+async function load() {
+  state = await api("/api/nav");
+  $("pair").classList.add("hidden");
+  $("app").classList.remove("hidden");
+  render();
+}
+
+async function go(p, errorBox) {
+  errorBox.textContent = "";
+  try {
+    await api("/api/nav/destination", p);
+    await load();
+    say(errorBox, S.set.replace("{name}", p.name), true);
+  } catch (e) { say(errorBox, errorText(e)); }
+}
+
+async function toggleFavorite(p, errorBox) {
+  errorBox.textContent = "";
+  try {
+    await api("/api/nav/favorite", Object.assign({action: isFavorite(p) ? "remove" : "add"}, p));
+    await load();
+  } catch (e) { say(errorBox, errorText(e)); }
+}
+
+function init() {
+  document.documentElement.lang = {zht: "zh-Hant", zhs: "zh-Hans", en: "en"}[LANG];
+  document.title = S.title;
+  for (const el of document.querySelectorAll("[data-t]")) el.textContent = S[el.dataset.t];
+  $("query").placeholder = S.queryHint;
+  if (document.body.dataset.home) {
+    $("home").href = document.body.dataset.home;
+    $("home").classList.remove("hidden");
+  }
+
+  $("pairForm").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    pairingCode = $("pairCode").value.trim();
+    store("opviewToken", pairingCode);
+    try { await load(); } catch (e) { say($("pairError"), errorText(e)); }
+  });
+  $("enabled").addEventListener("change", async (ev) => {
+    try { await api("/api/nav/enabled", {enabled: ev.target.checked}); } catch (e) { ev.target.checked = !ev.target.checked; }
+  });
+  $("destClear").addEventListener("click", async () => {
+    try { await api("/api/nav/destination/clear", {}); await load(); } catch (e) { say($("searchError"), errorText(e)); }
+  });
+  $("searchForm").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const box = $("searchError");
+    box.textContent = "";
+    $("results").textContent = "";
+    try {
+      const data = await api("/api/nav/search", {query: $("query").value, language: SEARCH_LANGUAGE});
+      if (!data.results.length) say(box, S.noResults);
+      for (const p of data.results) $("results").appendChild(placeItem(p, actionsFor(p, box)));
+    } catch (e) { say(box, errorText(e)); }
+  });
+  $("tokenForm").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    $("tokenError").textContent = "";
+    try {
+      await api("/api/nav/token", {token: $("token").value});
+      $("token").value = "";
+      await load();
+      say($("tokenError"), S.tokenSaved, true);
+    } catch (e) { say($("tokenError"), errorText(e)); }
+  });
+  $("tokenClear").addEventListener("click", async () => {
+    try { await api("/api/nav/token", {token: ""}); await load(); say($("tokenError"), S.tokenRemoved, true); } catch (e) { say($("tokenError"), errorText(e)); }
+  });
+
+  // on the fleet manager (data-home) the browser may have been paired on its other pages: it says so
+  if (!pairingCode && !document.body.dataset.home) return showPairing();
+  load().catch((e) => showPairing(e && e.code === "unpaired" && !pairingCode ? "" : errorText(e)));
+}
+init();
+</script>
+</body>
+</html>

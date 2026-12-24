@@ -1,0 +1,19 @@
+{% extends "layout.html" %}
+
+{% block title %}
+    {{ tr("Pairing Code") }}
+{% endblock %}
+
+{% block main %}
+    <br>
+    <h1>{{ tr("Pairing Code") }}</h1>
+    <p>{{ tr("Enter the 6-digit pairing code shown on the device, once for each phone or computer.") }}</p>
+    <p>{{ tr("On the device: Settings, Device, Navigation & DashCam. Scanning the QR code there needs no code.") }}</p>
+    <form method="post" action="/pair">
+      <input type="hidden" name="back" value="{{ back }}">
+      <input type="text" name="code" inputmode="numeric" autocomplete="off" maxlength="12" required autofocus
+             aria-label="{{ tr("Pairing Code") }}" style="font-size: 28px; width: 8em; text-align: center; letter-spacing: 0.15em">
+      <button type="submit" class="btn btn-primary btn-lg">{{ tr("Open") }}</button>
+    </form>
+    {% if error %}<p role="alert" style="color: #d9534f; margin-top: 12px"><b>{{ error }}</b></p>{% endif %}
+{% endblock %}
