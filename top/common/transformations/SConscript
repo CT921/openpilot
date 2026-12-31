@@ -1,0 +1,10 @@
+# C++ coordinate transforms for TOP's locationd (liveLocationKalman for mapd).
+# Upstream moved common/transformations to pure Python in v0.11.0 and dropped these sources.
+import eigen
+
+Import('env')
+
+env = env.Clone()
+env.Append(CPPPATH=[eigen.INCLUDE_DIR])  # Eigen comes with rednose's comma-deps-eigen
+transformations = env.Library('transformations', ['orientation.cc', 'coordinates.cc'])
+Export('transformations')

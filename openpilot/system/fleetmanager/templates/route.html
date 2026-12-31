@@ -1,0 +1,73 @@
+{% extends "layout.html" %}
+
+{% block title %}
+    {{ tr("Dashcam Segments") }}
+{% endblock %}
+
+
+{% block main %}
+    <br>
+    <h1>{{ tr("Dashcam Segments (one per minute)") }}</h1>
+    <p class="route-time" {% if start is not none %}data-start="{{ start }}"{% endif %}>{{ start_text }}</p>
+    <p><small>{{ route }}</small></p>
+    <video id="video" width="320" height="240" controls autoplay="autoplay" style="background:black">
+    </video>
+    <br><br>
+    {{ tr("current segment:") }} <span id="currentsegment"></span>
+    <br>
+    {{ tr("current view:") }} <span id="currentview"></span>
+    <br>
+    <a download="{{ route }}-{{ query_type }}.mp4" href="/footage/full/{{ query_type }}/{{ route }}">{{ tr("download full route {}").format(query_type) }}</a>
+    <br>
+    <a href="/rlog/full/{{ route }}">{{ tr("download full route rlog (.zip)") }}</a>
+    <br><br>
+    <a href="{{ route }}?{{ query_segment }},qcamera">qcamera</a> -
+    <a href="{{ route }}?{{ query_segment }},fcamera">fcamera</a> -
+    <a href="{{ route }}?{{ query_segment }},dcamera">dcamera</a> -
+    <a href="{{ route }}?{{ query_segment }},ecamera">ecamera</a>
+    <br><br>
+    {% for link in links %}
+    <a href="{{ route }}?{{ link.number }},{{ query_type }}">{{ link.name }}</a>{% if link.rlog %} - <a href="/rlog/{{ link.name }}">rlog</a>{% endif %}<br>
+    {% endfor %}
+    <script>
+    var video = document.getElementById('video');
+    var segments = {{ segments|tojson }};
+    var q_segment = {{ query_segment|tojson }};
+    var query_type = {{ query_type|tojson }};
+    var q_index = 0;
+    for (var i = 0; i < segments.length; i++) {
+          var segment = segments[i];
+          var q_val = segment.split('--').slice(2).join('--');
+          if (parseInt(q_val) === q_segment) {
+            q_index = i;
+            break
+          }
+        }
+    var tracks = {
+      list: segments,
+      index: q_index,
+      next: function() {
+        if (this.index == this.list.length - 1) this.index = 0;
+        else {
+            this.index += 1;
+        }
+      },
+      play: function() {
+        return ( query_type + "/" + this.list[this.index] );
+      }
+    }
+    video.addEventListener('ended', function(e) {
+      tracks.next();
+      video.src = tracks.play();
+      document.getElementById("currentsegment").textContent=video.src.split("/")[5];
+      document.getElementById("currentview").textContent=video.src.split("/")[4];
+      video.load();
+      video.play();
+    });
+    video.src = tracks.play();
+    document.getElementById("currentsegment").textContent=video.src.split("/")[5];
+    document.getElementById("currentview").textContent=video.src.split("/")[4];
+    </script>
+    {% include "route_time.html" %}
+    <br><br>
+{% endblock %}

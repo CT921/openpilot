@@ -1,0 +1,7 @@
+Import('env')
+
+# the display map's loops (raster.py) and letters (lettering.py), on their own: ctypes opens it. The same pixels wherever it's
+# built, as numpy's: no multiply and add in one (arm64's default)
+map_env = env.Clone()
+map_env.Append(CXXFLAGS=['-ffp-contract=off'])
+map_env.SharedLibrary('map_raster', ['map_raster.cc', 'map_text.cc'], LIBS=[])

@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="{{ html_lang }}">
+{# TOP: the device's settings in a browser, from /api/settings (top/system/opview_api/settings.py), as topview has them. One
+   file, nothing from the internet: the phone's hotspot, or the device's, may have none #}
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="TOP">
+<link rel="apple-touch-icon" href="/static/top.png">
+<link rel="icon" href="/static/favicon.ico">
+<title>T.O.P: {{ tr("Device Settings") }}</title>
+<style>
+  :root { color-scheme: dark; --bg: #0b1116; --card: #151d24; --line: #26313b; --text: #e8eef2; --muted: #93a1ad; --accent: #48eb84; --warn: #ff8a65; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.45 -apple-system, "Noto Sans TC", "PingFang TC", sans-serif; -webkit-text-size-adjust: 100%; }
+  main { max-width: 640px; margin: 0 auto; padding: 16px max(16px, env(safe-area-inset-right)) calc(80px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); }
+  h1 { font-size: 22px; margin: 4px 0 16px; }
+  h2 { font-size: 15px; color: var(--accent); margin: 22px 4px 8px; font-weight: 600; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 0 14px; }
+  .item { padding: 12px 0; border-top: 1px solid var(--line); }
+  .item:first-child { border-top: 0; }
+  .row { display: flex; gap: 12px; align-items: center; justify-content: space-between; min-height: 32px; }
+  .row.wrap { flex-wrap: wrap; }
+  .title { flex: 1 1 45%; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+  .off .title { color: var(--muted); }
+  .value { color: var(--muted); font-size: 14px; overflow-wrap: anywhere; text-align: right; }
+  .reason { color: var(--warn); font-size: 13px; margin-top: 4px; }
+  .desc { color: var(--muted); font-size: 13px; margin-top: 4px; white-space: pre-line; overflow-wrap: anywhere; }
+  button.desc { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; width: 100%; padding: 0; border: 0; background: none; font: inherit; font-size: 13px; text-align: left; }
+  button.desc.open { display: block; }
+  button { padding: 9px 14px; border-radius: 10px; border: 0; background: #24303a; color: var(--text); font: inherit; font-size: 15px; }
+  button.primary { background: var(--accent); color: #062611; font-weight: 700; }
+  button.step { width: 44px; height: 40px; padding: 0; font-size: 20px; }
+  button:disabled, select:disabled { opacity: .45; }
+  select, input[type=search] { font: inherit; font-size: 16px; color: var(--text); background: #0e151b; border: 1px solid var(--line); border-radius: 10px; padding: 9px 10px; max-width: 100%; }
+  .row select { flex: 0 1 auto; min-width: 0; }
+  .switch { -webkit-appearance: none; appearance: none; flex: none; width: 52px; height: 32px; margin: 0; border-radius: 16px; background: #3a4752; position: relative; transition: background .15s; }
+  .switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 26px; height: 26px; border-radius: 50%; background: #fff; transition: left .15s; }
+  .switch:checked { background: #2fb866; }
+  .switch:checked::after { left: 23px; }
+  .switch:disabled { opacity: .45; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .slider { flex: 1 1 60%; min-width: 0; height: 36px; margin: 0; accent-color: var(--accent); }
+  .percent { flex: 0 0 52px; }
+  .home { display: inline-block; color: var(--muted); font-size: 14px; text-decoration: none; padding: 6px 0; }
+  #message { position: fixed; left: 16px; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom)); max-width: 608px; margin: 0 auto; padding: 12px 14px; border-radius: 12px; background: #4a2418; color: #ffd9cc; }
+  #picker { position: fixed; inset: 0; background: var(--bg); padding: calc(12px + env(safe-area-inset-top)) 16px 0; }
+  #picker .inside { max-width: 640px; height: 100%; margin: 0 auto; display: flex; flex-direction: column; gap: 10px; }
+  #search { flex: 1; min-width: 0; }
+  #options { flex: 1; overflow-y: auto; padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
+  #options button { display: block; width: 100%; text-align: left; background: none; border-radius: 0; border-bottom: 1px solid var(--line); padding: 13px 4px; overflow-wrap: anywhere; }
+  #options button[aria-current=true] { color: var(--accent); font-weight: 700; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <a class="home" href="/">← Fleet Manager</a>
+  <h1>{{ tr("Device Settings") }}</h1>
+  <div id="sections"><p class="value" style="text-align:left">{{ tr("Loading...") }}</p></div>
+</main>
+<div id="message" role="alert" hidden></div>
+<div id="picker" role="dialog" aria-modal="true" hidden><div class="inside">
+  <div class="title" id="pickerTitle" style="flex:none"></div>
+  <div class="row"><input type="search" id="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="{{ tr("Search") }}" aria-label="{{ tr("Search") }}"><button type="button" id="cancel">{{ tr("Cancel") }}</button></div>
+  <div id="options"></div>
+</div></div>
+<script>
+"use strict";
+const NO_ANSWER = {{ tr("The device didn't answer. Check that the phone is on the same network.")|tojson }};
+const REFRESH_MS = 10000;  // what the device, or another phone, changes: a download's progress, the car turned on
+const $ = (id) => document.getElementById(id);
+const opened = new Set();  // descriptions shown in full
+let last = [], shown = "", busy = false, sliding = false, version = 0, messageTimer = 0;
+
+function make(tag, className, text) {
+  const e = document.createElement(tag);
+  if (className) e.className = className;
+  if (text !== undefined) e.textContent = text;
+  if (tag === "button") e.type = "button";
+  return e;
+}
+
+function say(text) {
+  clearTimeout(messageTimer);
+  $("message").textContent = text;
+  $("message").hidden = !text;
+  if (text) messageTimer = setTimeout(() => say(""), 8000);
+}
+
+// descriptions are HTML for the device's screen (<br>, <b>, <h4>): shown as text, never as HTML
+function plain(html) {
+  return String(html || "").replace(/<br\s*\/?>|<\/h\d>/gi, "\n").replace(/<\/?[a-z][^>]*>/gi, "")
+    .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&").trim();
+}
+
+async function ask(path, body) {
+  const options = {cache: "no-store"};
+  if (body !== undefined) Object.assign(options, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  let response, data = {};
+  try { response = await fetch(path, options); } catch (e) { throw new Error(NO_ANSWER); }
+  try { data = await response.json(); } catch (e) { /* not JSON */ }
+  if (response.status === 401 || response.status === 429) {  // a new pairing code: the page asks for it
+    location.reload();
+    throw new Error("");
+  }
+  if (!response.ok) throw new Error(data.error || NO_ANSWER);
+  return data;
+}
+
+async function load() {
+  const mine = ++version;
+  const data = await ask("/api/settings" + location.search);
+  if (mine !== version) return;  // changed since: a newer one is on its way
+  const text = JSON.stringify(data.settings);
+  if (text === shown) return;
+  shown = text;
+  last = data.settings;
+  render(last);
+}
+
+async function change(item, value) {
+  if (busy) return;
+  busy = true;
+  version++;
+  say("");
+  for (const e of document.querySelectorAll("#sections button:not(.desc), #sections select, #sections input")) e.disabled = true;
+  try {
+    await ask("/api/settings/params/" + encodeURIComponent(item.key) + location.search, {value: value});
+  } catch (e) { say(e.message); }
+  shown = "";  // drawn again whatever it says: a refused change back to what it was, and others that changed with it
+  try { await load(); } catch (e) {
+    say(e.message);
+    render(last);  // the next refresh has what the device has
+  }
+  busy = false;
+}
+
+function pick(item) {
+  const list = () => {
+    const words = $("search").value.trim().toLowerCase().replace(/_/g, " ");
+    $("options").textContent = "";
+    for (const option of item.options) {
+      const label = option.replace(/_/g, " ");
+      if (!label.toLowerCase().includes(words)) continue;
+      const b = make("button", "", label);
+      b.setAttribute("aria-current", String(option === item.current_value));
+      b.addEventListener("click", () => {
+        closePicker();
+        if (option !== item.current_value) change(item, option);
+      });
+      $("options").appendChild(b);
+    }
+  };
+  $("pickerTitle").textContent = item.title;
+  $("search").value = "";
+  $("search").oninput = list;
+  $("picker").hidden = false;
+  document.body.style.overflow = "hidden";
+  list();
+  const current = $("options").querySelector("[aria-current=true]");
+  if (current) current.scrollIntoView({block: "center"});
+}
+
+function closePicker() {
+  $("picker").hidden = true;
+  document.body.style.overflow = "";
+}
+
+function control(item) {
+  const off = item.enabled === false, value = item.current_value;
+  if (item.type === "toggle_item") {
+    const e = make("input", "switch");
+    e.type = "checkbox";
+    e.setAttribute("role", "switch");
+    e.checked = value === true;
+    e.disabled = off;
+    e.setAttribute("aria-label", item.title);
+    e.addEventListener("change", () => change(item, e.checked));
+    return [e];
+  }
+  if (item.type === "text_spin_button_item") {
+    const e = make("select");
+    item.options.forEach((option, i) => e.add(new Option(option, i, false, i === value)));
+    if (!(value in item.options)) e.selectedIndex = -1;
+    e.disabled = off;
+    e.setAttribute("aria-label", item.title);
+    e.addEventListener("change", () => change(item, Number(e.value)));
+    return [e];
+  }
+  if (item.type === "spin_button_item" && item.slider) {
+    const e = make("input", "slider"), text = make("span", "value percent", value + (item.suffix || ""));
+    Object.assign(e, {type: "range", min: item.min_val, max: item.max_val, step: 1, disabled: off});
+    e.value = value;  // after min and max
+    e.setAttribute("aria-label", item.title);
+    e.addEventListener("input", () => { sliding = true; text.textContent = e.value + (item.suffix || ""); });
+    e.addEventListener("change", () => { sliding = false; change(item, Number(e.value)); });
+    return [e, text];
+  }
+  if (item.type === "spin_button_item") {
+    const step = item.step || 1;
+    const button = (sign, to) => {
+      const b = make("button", "step", sign);
+      b.disabled = off || to < item.min_val || to > item.max_val;
+      b.setAttribute("aria-label", item.title + " " + sign);
+      b.addEventListener("click", () => change(item, to));
+      return b;
+    };
+    return [button("−", value - step), make("span", "value", value + (item.suffix || "")), button("+", value + step)];
+  }
+  if (item.type === "select_item") {
+    const b = make("button", "", String(value || "-").replace(/_/g, " "));
+    b.disabled = off;
+    b.addEventListener("click", () => pick(item));
+    return [b];
+  }
+  if (item.type === "button_item") {
+    const b = make("button", "", item.button);
+    b.disabled = off;
+    b.addEventListener("click", () => { if (!item.confirm || window.confirm(plain(item.confirm))) change(item, true); });
+    return [make("span", "value", value || ""), b];
+  }
+  return [make("span", "value", value === null || value === undefined ? "" : String(value))];
+}
+
+function render(sections) {
+  const at = window.scrollY;
+  const all = document.createDocumentFragment();
+  for (const section of sections) {
+    all.appendChild(make("h2", "", section.title));
+    const card = make("div", "card");
+    for (const item of section.settings) {
+      const box = make("div", "item" + (item.enabled === false ? " off" : ""));
+      box.dataset.key = item.key;
+      const row = make("div", "row" + (item.type === "toggle_item" ? "" : " wrap"));
+      row.append(make("div", "title", item.title), ...control(item));
+      box.appendChild(row);
+      if (item.disabled_reason) box.appendChild(make("div", "reason", item.disabled_reason));
+      const text = plain(item.description);
+      if (text) {
+        const desc = make("button", "desc" + (opened.has(item.key) ? " open" : ""), text);
+        desc.setAttribute("aria-expanded", String(opened.has(item.key)));
+        desc.addEventListener("click", () => {
+          const now = desc.classList.toggle("open");
+          desc.setAttribute("aria-expanded", String(now));
+          if (now) opened.add(item.key); else opened.delete(item.key);
+        });
+        box.appendChild(desc);
+      }
+      card.appendChild(box);
+    }
+    all.appendChild(card);
+  }
+  $("sections").replaceChildren(all);
+  window.scrollTo(0, at);
+}
+
+// not while something is being picked: drawing again would close it
+const refresh = () => {
+  if (busy || sliding || document.hidden || !$("picker").hidden || document.activeElement.tagName === "SELECT") return;
+  load().catch((e) => { if (e.message) say(e.message); });
+};
+$("cancel").addEventListener("click", closePicker);
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePicker(); });
+document.addEventListener("visibilitychange", refresh);
+setInterval(refresh, REFRESH_MS);
+refresh();
+</script>
+</body>
+</html>
