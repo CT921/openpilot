@@ -20,6 +20,7 @@ from openpilot.common.swaglog import cloudlog, add_file_handler
 from openpilot.common.version import get_build_metadata
 from openpilot.common.hardware.hw import Paths
 from openpilot.top.system import crash_log
+from openpilot.top.system.opview_default import opview_on_once
 
 
 def manager_init() -> None:
@@ -43,6 +44,9 @@ def manager_init() -> None:
 
   if params.get_bool("AlwaysOnDMLock"):
     params.put_bool("AlwaysOnDM", True, block=True)
+
+  # TOP: on by default now, for once also where the old default was stored
+  opview_on_once(params)
 
   # set unset params to their default value
   for k in params.all_keys():
